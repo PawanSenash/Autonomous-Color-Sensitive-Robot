@@ -1,0 +1,369 @@
+
+#include <Wire.h>
+#include <Adafruit_MPU6050.h>
+#include <Adafruit_Sensor.h>
+
+#define SDA_PIN 18
+#define SCL_PIN 19
+
+TwoWire I2C_MPU = TwoWire(1);
+Adafruit_MPU6050 mpu;
+
+#define IR_LEFT 32
+#define IR_CENTER 33
+#define IR_RIGHT 34
+
+int G = 0;
+
+#define IN1 25
+#define IN2 26
+#define IN3 27
+#define IN4 14
+
+int baseSpeed = 90;
+int turnSpeed = 100;
+
+int lastTurn = 0;
+float angle = 0;
+unsigned long lastTime;
+
+int A, B;
+
+#define PAUSE_DELAY 700
+
+#define NORTH 0
+#define EAST 1
+#define SOUTH 2
+#define WEST 3
+
+struct Point {
+  int x;
+  int y;
+};
+
+Point visitedJunctions[25];
+int junctionCount = 0;
+int myjunctioncount = 0;
+
+int currentX = 0;
+int currentY = 0;
+int currentHeading = NORTH;
+int head = 1;
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(IR_LEFT, INPUT);
+  pinMode(IR_CENTER, INPUT);
+  pinMode(IR_RIGHT, INPUT);
+
+  ledcAttach(IN1, 1000, 8);
+  ledcAttach(IN2, 1000, 8);
+  ledcAttach(IN3, 1000, 8);
+  ledcAttach(IN4, 1000, 8);
+
+  I2C_MPU.begin(SDA_PIN, SCL_PIN);
+
+  if (!mpu.begin(0x68, &I2C_MPU)) {
+    Serial.println("MPU6050 ERROR");
+    while (1);
+  }
+
+  storeJunction(currentX, currentY);
+}
+
+void loop() {
+  int leftSensor = digitalRead(IR_LEFT);
+  int centerSensor = digitalRead(IR_CENTER);
+  int rightSensor = digitalRead(IR_RIGHT);
+
+  if (G == 1) {
+    Serial.println("run G1");
+    ColumnTurning(currentX, currentY);
+  }
+  else if (leftSensor == LOW && centerSensor == HIGH && rightSensor == LOW) {
+    Serial.println("FORWARD");
+    forward();
+  }
+  else if (leftSensor == LOW && centerSensor == LOW && rightSensor == HIGH) {
+    Serial.println("SPIN RIGHT");
+    spinLeft();
+  }
+  else if (leftSensor == LOW && centerSensor == HIGH && rightSensor == HIGH) {
+    Serial.println("SPIN RIGHT");
+    spinLeft();
+  }
+  else if (leftSensor == HIGH && centerSensor == LOW && rightSensor == LOW) {
+    spinRight();
+    Serial.println("SPIN LEFT");
+  }
+  else if (rightSensor == LOW && centerSensor == HIGH && leftSensor == HIGH) {
+    spinRight();
+    Serial.println("SPIN LEFT");
+  }
+  else if (leftSensor == HIGH && centerSensor == HIGH && rightSensor == HIGH) {
+    stopMotor();
+    Serial.println("All Sensors Black");
+
+    updateCoordinates();
+    storeJunction(currentX, currentY);
+
+    ColumnTurning(currentX, currentY);
+  }
+}
+
+void ColumnTurning(int x, int y) {
+
+  Serial.println("Run_ColumnTurning");
+  visitedJunctions[junctionCount].x = x;
+  visitedJunctions[junctionCount].y = y;
+  Serial.println(visitedJunctions[junctionCount].x);
+
+  if (visitedJunctions[junctionCount].x == 0 && visitedJunctions[junctionCount].y == 3 && head == 1) {
+    turn90left();
+    head = 2;
+    Serial.println("turn90right,EAST");
+    delay(200);
+  }
+  else if (visitedJunctions[junctionCount].x == 1 && visitedJunctions[junctionCount].y == 3 && head == 2) {
+    turn90left();
+    head = 3;
+    Serial.println("turn90right,SOUTH");
+    delay(200);
+  }
+  else if (visitedJunctions[junctionCount].x == 1 && visitedJunctions[junctionCount].y == 0 && head == 3) {
+    turn90right();
+    head = 2;
+    Serial.println("turn90leftt,EAST");
+    delay(200);
+  }
+  else if (visitedJunctions[junctionCount].x == 2 && visitedJunctions[junctionCount].y == 0 && head == 2) {
+    turn90right();
+    head = 1;
+    Serial.println("turn90leftt,EAST");
+    delay(200);
+  }
+  else if (visitedJunctions[junctionCount].x == 2 && visitedJunctions[junctionCount].y == 3 && head == 1) {
+    turn90left();
+    head = 2;
+    Serial.println("turn90leftt,EAST");
+    delay(200);
+  }
+  else if (visitedJunctions[junctionCount].x == 3 && visitedJunctions[junctionCount].y == 3 && head == 2) {
+    turn90left();
+    head = 3;
+    Serial.println("turn90leftt,EAST");
+    delay(200);
+  }
+  else if (visitedJunctions[junctionCount].x == 3 && visitedJunctions[junctionCount].y == 0 && head == 3) {
+    stopMotor();
+    delay(10000);
+  }
+  else if (visitedJunctions[junctionCount].x == 2 && visitedJunctions[junctionCount].y == 0 && head == 3) {
+    turn90left();
+    head = 4;
+    Serial.println("turn90RIGHT,WEST");
+    delay(200);
+  }
+  else if (visitedJunctions[junctionCount].x == 3 && visitedJunctions[junctionCount].y == 1 && head == 1) {
+    turn90right();
+    head = 4;
+    Serial.println("turn90RIGHT,WEST");
+    delay(200);
+  }
+  else if (visitedJunctions[junctionCount].x == 0 && visitedJunctions[junctionCount].y == 0 && head == 4) {
+    stopMotor();
+    delay(10000);
+  }
+  else if (visitedJunctions[junctionCount].x == 2 && visitedJunctions[junctionCount].y == 2 && head == 1) {
+    smoothturnleft180();
+    head = 3;
+    delay(200);
+  }
+  else if (visitedJunctions[junctionCount].x == 2 && visitedJunctions[junctionCount].y == 1 && head == 1) {
+    forward();
+    Serial.println("forward");
+    delay(300);
+  }
+  else if (visitedJunctions[junctionCount].x == 0 && visitedJunctions[junctionCount].y == 0 && head == 4) {
+    stopMotor();
+    delay(10000);
+  }
+  else {
+    forward();
+    Serial.println("forward");
+    delay(300);
+  }
+}
+
+void updateCoordinates() {
+  Serial.println("Run_updateCoordinates");
+  if (head == 1) currentY++;
+  else if (head == 2) currentX++;
+  else if (head == 3) currentY--;
+  else if (head == 4) currentX--;
+}
+
+void storeJunction(int x, int y) {
+  visitedJunctions[junctionCount].x = x;
+  visitedJunctions[junctionCount].y = y;
+
+  visitedJunctions[junctionCount].x = A;
+  visitedJunctions[junctionCount].y = B;
+
+  Serial.print("Junction Recorded [");
+  Serial.print(junctionCount);
+  Serial.print("]: (");
+  Serial.print(x);
+  Serial.print(", ");
+  Serial.print(y);
+  Serial.println(")");
+
+  junctionCount++;
+}
+
+void printJunctionArray() {
+  Serial.println("\n--- VISITED JUNCTIONS ARRAY LOG ---");
+  for (int i = 0; i < junctionCount; i++) {
+    Serial.print("Step ");
+    Serial.print(i);
+    Serial.print(": Node [");
+    Serial.print(visitedJunctions[i].x);
+    Serial.print(", ");
+    Serial.print(visitedJunctions[i].y);
+    Serial.println("]");
+  }
+}
+
+void turn90right() {
+  angle = 0;
+  lastTime = millis();
+
+  smoothRight();
+
+  while (angle < 90) {
+    updateGyro();
+  }
+
+  stopMotor();
+  delay(300);
+
+  Serial.println("90 DEGREE DONE");
+}
+
+void turn90left() {
+  angle = 0;
+  lastTime = millis();
+
+  smoothLeft();
+
+  while (angle > -85) {
+    updateGyro();
+  }
+
+  stopMotor();
+  delay(300);
+
+  Serial.println("90 DEGREE DONE");
+}
+
+void smoothturnleft180() {
+  angle = 0;
+  lastTime = millis();
+
+  spinLeft();
+
+  while (angle > -150) {
+    updateGyro();
+  }
+
+  stopMotor();
+  delay(300);
+
+  Serial.println("90 DEGREE DONE");
+}
+
+void turn180() {
+  angle = 0;
+  lastTime = millis();
+
+  spinLeft();
+
+  while (angle < 150) {
+    updateGyro();
+  }
+
+  stopMotor();
+  angle = 0;
+  Serial.println("180 DEGREE DONE");
+}
+
+void updateGyro() {
+  sensors_event_t a, g, temp;
+
+  mpu.getEvent(&a, &g, &temp);
+
+  unsigned long now = millis();
+
+  float dt = (now - lastTime) / 1000.0;
+
+  lastTime = now;
+
+  float gyroZ = g.gyro.z * 180.0 / PI;
+
+  angle = angle + gyroZ * dt;
+
+  Serial.print("Angle: ");
+  Serial.println(angle);
+
+  delay(10);
+}
+
+void forward() {
+  ledcWrite(IN1, baseSpeed);
+  ledcWrite(IN2, 0);
+  ledcWrite(IN3, baseSpeed);
+  ledcWrite(IN4, 0);
+}
+
+void forwardSlowly() {
+  ledcWrite(IN1, baseSpeed);
+  ledcWrite(IN2, 0);
+  ledcWrite(IN3, baseSpeed);
+  ledcWrite(IN4, 0);
+}
+
+void smoothLeft() {
+  ledcWrite(IN1, 0);
+  ledcWrite(IN2, 0);
+  ledcWrite(IN3, turnSpeed);
+  ledcWrite(IN4, 0);
+}
+
+void spinLeft() {
+  ledcWrite(IN1, 0);
+  ledcWrite(IN2, turnSpeed);
+  ledcWrite(IN3, turnSpeed);
+  ledcWrite(IN4, 0);
+}
+
+void smoothRight() {
+  ledcWrite(IN1, turnSpeed);
+  ledcWrite(IN2, 0);
+  ledcWrite(IN3, 0);
+  ledcWrite(IN4, 0);
+}
+
+void spinRight() {
+  ledcWrite(IN1, turnSpeed);
+  ledcWrite(IN2, 0);
+  ledcWrite(IN3, 0);
+  ledcWrite(IN4, turnSpeed);
+}
+
+void stopMotor() {
+  ledcWrite(IN1, 0);
+  ledcWrite(IN2, 0);
+  ledcWrite(IN3, 0);
+  ledcWrite(IN4, 0);
+}
